@@ -208,6 +208,9 @@ set(msg_files
 	SensorsStatus.msg
 	SensorsStatusImu.msg
 	SensorUwb.msg
+	PidAttStatus.msg
+	PidPosStatus.msg
+	PidRateStatus.msg
 	SensorAirflow.msg
 	SystemPower.msg
 	TakeoffStatus.msg

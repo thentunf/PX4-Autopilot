@@ -54,6 +54,7 @@ MulticopterRateControl::MulticopterRateControl(bool vtol) :
 
 	parameters_updated();
 	_controller_status_pub.advertise();
+	_pid_status_pub.advertise();
 }
 
 MulticopterRateControl::~MulticopterRateControl()
@@ -97,6 +98,24 @@ MulticopterRateControl::parameters_updated()
 				  radians(_param_mc_acro_y_max.get()));
 
 	_output_lpf_yaw.setCutoffFreq(_param_mc_yaw_tq_cutoff.get());
+
+	updatePidParams();
+}
+
+void
+MulticopterRateControl::updatePidParams()
+{
+	PidRate::Params p;
+	p.kp      = Vector3f(_param_pidr_kp_rp.get(), _param_pidr_kp_rp.get(), _param_pidr_kp_y.get());
+	p.ki      = Vector3f(_param_pidr_ki_rp.get(), _param_pidr_ki_rp.get(), _param_pidr_ki_y.get());
+	p.kd      = Vector3f(_param_pidr_kd_rp.get(), _param_pidr_kd_rp.get(), _param_pidr_kd_y.get());
+	p.i_max   = Vector3f(_param_pidr_imax_rp.get(), _param_pidr_imax_rp.get(), _param_pidr_imax_y.get());
+	p.tau_max = Vector3f(_param_pidr_tmax_rp.get(), _param_pidr_tmax_rp.get(), _param_pidr_tmax_y.get());
+	p.J       = Vector3f(_param_pidr_jxx.get(), _param_pidr_jyy.get(), _param_pidr_jzz.get());
+	p.S       = Vector3f(_param_pidr_s_rp.get(), _param_pidr_s_rp.get(), _param_pidr_s_y.get());
+	p.rate_sp_dot_cutoff = _param_pidr_wspd_cut.get();
+
+	_pid.setParams(p);
 }
 
 void
@@ -213,6 +232,7 @@ MulticopterRateControl::Run()
 
 				// TODO: send the unallocated value directly for better anti-windup
 				_rate_control.setSaturationStatus(saturation_positive, saturation_negative);
+				_pid.setAllocatorSaturation(saturation_positive, saturation_negative);
 			}
 
 			// run rate controller
@@ -221,6 +241,44 @@ MulticopterRateControl::Run()
 
 			// apply low-pass filtering on yaw axis to reduce high frequency torque caused by rotor acceleration
 			torque_setpoint(2) = _output_lpf_yaw.update(torque_setpoint(2), dt);
+
+			// ================= PID tu viet (do an F450, nhanh pid) =================
+			// PidRate dieu khien tu khi arm den khi disarm, thay hoan toan PID co san cua PX4 (_rate_control chi con
+			// chay truoc khi arm). Mat RC do failsafe PX4 xu ly.
+			const uint8_t law = _vehicle_control_mode.flag_armed ? 1 : 0;   // 0 chua arm, 1 PID tu viet
+
+			if (law != _pid_law) {
+				_pid.reset();                          // arm / disarm: xoa tich phan va bo loc w_sp_dot
+				_pid_law = law;
+			}
+
+			const Vector3f tau_pid = _pid.update(rates, _rates_setpoint, angular_accel, dt, _maybe_landed || _landed);
+
+			if (law == 1) {
+				torque_setpoint = tau_pid;
+			}
+
+			// ---- Ghi log pid_rate_status ----
+			{
+				pid_rate_status_s st{};
+				st.timestamp_sample = angular_velocity.timestamp_sample;
+				st.law = law;
+				st.saturated = _pid.saturated();
+
+				for (int i = 0; i < 3; i++) { st.sat_dir[i] = _pid.satDir()[i]; }
+
+				_rates_setpoint.copyTo(st.rate_sp);
+				rates.copyTo(st.rate);
+				angular_accel.copyTo(st.rate_dot);
+				_pid.error().copyTo(st.e);
+				_pid.torqueP().copyTo(st.tau_p);
+				_pid.torqueI().copyTo(st.tau_i);
+				_pid.torqueD().copyTo(st.tau_d);
+				torque_setpoint.copyTo(st.tau_n);
+				st.dt = dt;
+				st.timestamp = hrt_absolute_time();
+				_pid_status_pub.publish(st);
+			}
 
 			// publish rate controller status
 			rate_ctrl_status_s rate_ctrl_status{};

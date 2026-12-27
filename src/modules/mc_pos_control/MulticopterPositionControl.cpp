@@ -50,6 +50,7 @@ MulticopterPositionControl::MulticopterPositionControl(bool vtol) :
 	parameters_update(true);
 	_tilt_limit_slew_rate.setSlewRate(.2f);
 	_takeoff_status_pub.advertise();
+	_pid_pos_status_pub.advertise();
 }
 
 MulticopterPositionControl::~MulticopterPositionControl()
@@ -68,6 +69,18 @@ bool MulticopterPositionControl::init()
 	ScheduleNow();
 
 	return true;
+}
+
+void MulticopterPositionControl::updatePidPosParams()
+{
+	PidPos::Params p;
+	p.kp      = Vector3f(_param_pidp_kp_xy.get(), _param_pidp_kp_xy.get(), _param_pidp_kp_z.get());
+	p.ki      = Vector3f(_param_pidp_ki_xy.get(), _param_pidp_ki_xy.get(), _param_pidp_ki_z.get());
+	p.kd      = Vector3f(_param_pidp_kd_xy.get(), _param_pidp_kd_xy.get(), _param_pidp_kd_z.get());
+	p.i_max   = _param_pidp_imax.get();
+	p.acc_max = _param_pidp_amax.get();
+
+	_pid_pos.setParams(p);
 }
 
 void MulticopterPositionControl::parameters_update(bool force)
@@ -200,6 +213,7 @@ void MulticopterPositionControl::parameters_update(bool force)
 			Vector3f(_param_mpc_xy_vel_d_acc.get(), _param_mpc_xy_vel_d_acc.get(), _param_mpc_z_vel_d_acc.get()));
 		_control.setHorizontalThrustMargin(_param_mpc_thr_xy_marg.get());
 		_control.decoupleHorizontalAndVecticalAcceleration(_param_mpc_acc_decouple.get());
+		updatePidPosParams();
 		_goto_control.setParamMpcAccHor(_param_mpc_acc_hor.get());
 		_goto_control.setParamMpcAccDownMax(_param_mpc_acc_down_max.get());
 		_goto_control.setParamMpcAccUpMax(_param_mpc_acc_up_max.get());
@@ -303,7 +317,9 @@ void MulticopterPositionControl::parameters_update(bool force)
 
 		_takeoff.setSpoolupTime(_param_com_spoolup_time.get());
 		_takeoff.setTakeoffRampTime(_param_mpc_tko_ramp_t.get());
-		_takeoff.generateInitialRampValue(_param_mpc_z_vel_p_acc.get());
+		// Ramp cat canh bat dau voi gioi han van toc len v_0 = -g / K; PidPos ra a_z = Kd,z v_0 nen K = Kd,z
+		// de luc nang ban dau bang 0 (PX4 goc: MPC_Z_VEL_P_ACC).
+		_takeoff.generateInitialRampValue(math::max(_param_pidp_kd_z.get(), 0.1f));
 	}
 }
 
@@ -566,6 +582,45 @@ void MulticopterPositionControl::Run()
 				_control.resetIntegralXY();
 			}
 
+			// ================= PID tu viet, vong ngoai (do an F450, nhanh pid) =================
+			// (1) Ngoai suy quy dao dat giua hai lan FlightTask cap nhat (50 Hz) nhu nhanh smc, de hai bo nhan cung
+			//     mot tin hieu dat:  p_d(t) = p_d + v_d*dtau + a_d*dtau^2/2,  v_d(t) = v_d + a_d*dtau.
+			float pos_sp_e[3];
+			float vel_sp_e[3];
+			{
+				const float dtau = math::constrain((float)((int64_t)vehicle_local_position.timestamp_sample
+								    - (int64_t)_setpoint.timestamp) * 1e-6f, 0.f, 0.05f);
+
+				for (int i = 0; i < 3; i++) {
+					const float a_i = PX4_ISFINITE(_setpoint.acceleration[i]) ? _setpoint.acceleration[i] : 0.f;
+					const float v_i = PX4_ISFINITE(_setpoint.velocity[i]) ? _setpoint.velocity[i] : 0.f;
+					pos_sp_e[i] = _setpoint.position[i] + v_i * dtau + 0.5f * a_i * dtau * dtau;   // NaN giu NaN
+					vel_sp_e[i] = _setpoint.velocity[i] + a_i * dtau;
+				}
+			}
+
+			// (2) Luat PID. Truoc khi cat canh va khi PX4 da cat luc nang (ground_contact), setpoint chi con a_d = +100:
+			//     PidPos truyen thang va tu xoa tich phan.
+			const Vector3f acc_pid = _pid_pos.update(states.position, states.velocity,
+						 pos_sp_e, vel_sp_e, _setpoint.acceleration,
+						 max_speed_xy,
+						 math::min(speed_up, _param_mpc_z_vel_max_up.get()),
+						 math::max(speed_down, 0.f), dt);
+
+			// (3) Dua cho PositionControl mot setpoint CHI CO GIA TOC: PID vi tri/van toc cua PX4 dung yen, chi con buoc
+			//     chuyen gia toc -> luc nang + tu the va cac gioi han (tilt, luc nang), giong nhanh smc.
+			{
+				trajectory_setpoint_s sp_acc = _setpoint;   // giu yaw, yawspeed
+
+				for (int i = 0; i < 3; i++) {
+					sp_acc.position[i] = NAN;
+					sp_acc.velocity[i] = NAN;
+					sp_acc.acceleration[i] = acc_pid(i);
+				}
+
+				_control.setInputSetpoint(sp_acc);
+			}
+
 			_control.setState(states);
 
 			const hrt_abstime now = hrt_absolute_time();
@@ -602,6 +657,21 @@ void MulticopterPositionControl::Run()
 			// This message is used by other modules (such as Landdetector) to determine vehicle intention.
 			vehicle_local_position_setpoint_s local_pos_sp{};
 			_control.getLocalPositionSetpoint(local_pos_sp);
+
+			// Setpoint dua cho PositionControl chi co gia toc nen x/y/z, vx/vy/vz o day la NaN; FlightTask doc lai vx/vy/vz
+			// lam phan hoi nen phai ghi lai p_d va van toc tham chieu cua PID. Truc khong dieu khien giu NaN nhu PX4.
+			{
+				const Vector3f &v_r = _pid_pos.velRef();
+				float *const lp_pos[3] {&local_pos_sp.x, &local_pos_sp.y, &local_pos_sp.z};
+				float *const lp_vel[3] {&local_pos_sp.vx, &local_pos_sp.vy, &local_pos_sp.vz};
+
+				for (int i = 0; i < 3; i++) {
+					const bool controlled = PX4_ISFINITE(pos_sp_e[i]) || PX4_ISFINITE(vel_sp_e[i]);
+					*lp_pos[i] = pos_sp_e[i];
+					*lp_vel[i] = controlled ? v_r(i) : NAN;
+				}
+			}
+
 			local_pos_sp.timestamp = hrt_absolute_time();
 			_local_pos_sp_pub.publish(local_pos_sp);
 
@@ -611,11 +681,37 @@ void MulticopterPositionControl::Run()
 			attitude_setpoint.timestamp = hrt_absolute_time();
 			_vehicle_attitude_setpoint_pub.publish(attitude_setpoint);
 
+			// ---- Ghi log pid_pos_status ----
+			{
+				pid_pos_status_s sp{};
+				sp.timestamp_sample = vehicle_local_position.timestamp_sample;
+
+				for (int i = 0; i < 3; i++) {
+					sp.pos_sp[i] = _setpoint.position[i];         // quy dao dat GOC
+					sp.vel_sp[i] = _setpoint.velocity[i];
+					sp.acc_ff[i] = _setpoint.acceleration[i];
+					sp.acc_out[i] = local_pos_sp.acceleration[i]; // gia toc PositionControl thuc su dung (sau gioi han)
+				}
+
+				states.position.copyTo(sp.pos);
+				states.velocity.copyTo(sp.vel);
+				_pid_pos.errorPos().copyTo(sp.e_p);
+				_pid_pos.errorVel().copyTo(sp.e_v);
+				_pid_pos.termP().copyTo(sp.acc_p);
+				_pid_pos.termI().copyTo(sp.acc_i);
+				_pid_pos.termD().copyTo(sp.acc_d);
+				acc_pid.copyTo(sp.acc_pid);
+				sp.dt = dt;
+				sp.timestamp = hrt_absolute_time();
+				_pid_pos_status_pub.publish(sp);
+			}
+
 		} else {
 			// an update is necessary here because otherwise the takeoff state doesn't get skipped with non-altitude-controlled modes
 			_takeoff.updateTakeoffState(_vehicle_control_mode.flag_armed, _vehicle_land_detected.landed, false, 10.f, true,
 						    vehicle_local_position.timestamp_sample);
 			_control.resetIntegral();
+			_pid_pos.resetIntegral();
 		}
 
 		// Publish takeoff status

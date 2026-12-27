@@ -61,6 +61,10 @@
 
 #include <AttitudeControl.hpp>
 
+// ===== PID tu viet, tang tu the (do an F450, nhanh pid): thay luat P-quaternion cua PX4 khi da arm =====
+#include <uORB/topics/pid_att_status.h>
+#include "PidAtt.hpp"
+
 using namespace time_literals;
 
 class MulticopterAttitudeControl : public ModuleBase<MulticopterAttitudeControl>, public ModuleParams,
@@ -140,6 +144,11 @@ private:
 
 	bool _spooled_up{false}; ///< used to make sure the vehicle cannot take off during the spoolup time
 	bool _landed{true};
+
+	// ===== PID tu viet, tang tu the (do an F450) =====
+	void updatePidAttParams();
+	PidAtt _pid_att;
+	uORB::Publication<pid_att_status_s> _pid_att_status_pub{ORB_ID(pid_att_status)};
 	bool _vehicle_type_rotary_wing{true};
 	bool _vtol{false};
 	bool _vtol_tailsitter{false};
@@ -148,6 +157,9 @@ private:
 	uint8_t _quat_reset_counter{0};
 
 	DEFINE_PARAMETERS(
+		(ParamFloat<px4::params::PIDA_KP_RP>)       _param_pida_kp_rp,
+		(ParamFloat<px4::params::PIDA_KP_Y>)        _param_pida_kp_y,
+
 		(ParamInt<px4::params::MC_AIRMODE>)         _param_mc_airmode,
 		(ParamFloat<px4::params::MC_MAN_TILT_TAU>)  _param_mc_man_tilt_tau,
 

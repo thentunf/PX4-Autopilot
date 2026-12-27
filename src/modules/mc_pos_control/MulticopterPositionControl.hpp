@@ -67,6 +67,8 @@
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <uORB/topics/vehicle_local_position_setpoint.h>
+#include <uORB/topics/pid_pos_status.h>
+#include "PidPos.hpp"
 
 using namespace time_literals;
 
@@ -98,6 +100,9 @@ private:
 	uORB::PublicationData<takeoff_status_s>              _takeoff_status_pub{ORB_ID(takeoff_status)};
 	uORB::Publication<vehicle_attitude_setpoint_s>	     _vehicle_attitude_setpoint_pub{ORB_ID(vehicle_attitude_setpoint)};
 	uORB::Publication<vehicle_local_position_setpoint_s> _local_pos_sp_pub{ORB_ID(vehicle_local_position_setpoint)};	/**< vehicle local position setpoint publication */
+	uORB::Publication<pid_pos_status_s> _pid_pos_status_pub{ORB_ID(pid_pos_status)};   ///< PID tu viet, vong ngoai
+	PidPos _pid_pos;                   ///< luat PID vi tri (do an F450, nhanh pid)
+	void updatePidPosParams();         ///< doc PIDP_* vao _pid_pos
 
 	uORB::SubscriptionCallbackWorkItem _local_pos_sub{this, ORB_ID(vehicle_local_position)};	/**< vehicle local position */
 
@@ -132,6 +137,16 @@ private:
 	};
 
 	DEFINE_PARAMETERS(
+		// PID tu viet, vong ngoai (pid_pos_params.c)
+		(ParamFloat<px4::params::PIDP_KP_XY>) _param_pidp_kp_xy,
+		(ParamFloat<px4::params::PIDP_KP_Z>) _param_pidp_kp_z,
+		(ParamFloat<px4::params::PIDP_KI_XY>) _param_pidp_ki_xy,
+		(ParamFloat<px4::params::PIDP_KI_Z>) _param_pidp_ki_z,
+		(ParamFloat<px4::params::PIDP_KD_XY>) _param_pidp_kd_xy,
+		(ParamFloat<px4::params::PIDP_KD_Z>) _param_pidp_kd_z,
+		(ParamFloat<px4::params::PIDP_IMAX>) _param_pidp_imax,
+		(ParamFloat<px4::params::PIDP_AMAX>) _param_pidp_amax,
+
 		// Position Control
 		(ParamFloat<px4::params::MPC_XY_P>)         _param_mpc_xy_p,
 		(ParamFloat<px4::params::MPC_Z_P>)          _param_mpc_z_p,
