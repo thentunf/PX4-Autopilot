@@ -1,15 +1,14 @@
-# Trang thai PID tu viet, vong toc do goc (mc_rate_control/PidRate.hpp)
+# Trang thai PID 2 tang tu viet, vong trong: tu the -> mo-men (mc_rate_control/Pid2Att.hpp)
 uint64 timestamp          # time since system start (microseconds)
 uint64 timestamp_sample   # thoi diem lay mau con quay
 
 bool saturated            # mo-men cham gioi han
 int8[3] sat_dir           # tung truc: +1 cham tran tren, -1 cham tran duoi, 0 khong
-uint8 law                 # 0 chua arm, 1 PID tu viet
+uint8 law                 # 0 chua arm hoac che do khong dieu khien tu the, 1 PID 2 tang
 
-float32[3] rate_sp        # w_sp [rad/s]
+float32[3] e_q            # sai so tu the 2 q_e,v (yaw da chia MC_YAW_WEIGHT) [rad]
+float32[3] rate_ff        # w_d: feed-forward toc do yaw dat, he than [rad/s]
 float32[3] rate           # w [rad/s]
-float32[3] rate_dot       # w_dot da loc [rad/s^2]
-float32[3] e              # e = w - w_sp [rad/s]
 
 float32[3] tau_p          # phan P [N.m]
 float32[3] tau_i          # phan I [N.m]

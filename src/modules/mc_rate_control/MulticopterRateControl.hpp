@@ -53,9 +53,11 @@
 #include <uORB/topics/manual_control_setpoint.h>
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/rate_ctrl_status.h>
-#include <uORB/topics/pid_rate_status.h>
-#include "PidRate.hpp"
+#include <uORB/topics/pid2_att_status.h>
+#include "Pid2Att.hpp"
 #include <uORB/topics/vehicle_angular_velocity.h>
+#include <uORB/topics/vehicle_attitude.h>
+#include <uORB/topics/vehicle_attitude_setpoint.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/vehicle_rates_setpoint.h>
@@ -94,11 +96,18 @@ private:
 
 	RateControl _rate_control; ///< class for rate control calculations
 
-	// ---- PID tu viet, vong toc do goc (do an F450, nhanh pid) ----
-	void updatePidParams();                      ///< doc PIDR_* vao _pid
-	PidRate _pid;                                ///< luat PID
-	uint8_t _pid_law{0};                         ///< chu ky truoc: 0 chua arm, 1 PID tu viet
-	uORB::Publication<pid_rate_status_s> _pid_status_pub{ORB_ID(pid_rate_status)};
+	// ---- PID 2 tang tu viet, vong trong tu the -> mo-men (do an F450, nhanh pid2) ----
+	void updatePidParams();                      ///< doc PID2_* vao _pid
+	void updateAttitude();                       ///< doc vehicle_attitude, vehicle_attitude_setpoint, xu ly reset EKF
+	Pid2Att _pid;                                ///< luat PID
+	matrix::Quatf _q{};                          ///< tu the uoc luong moi nhat
+	hrt_abstime _last_attitude{0};               ///< 0: chua co tu the
+	hrt_abstime _last_attitude_setpoint{0};      ///< 0: chua co tu the dat
+	uint8_t _quat_reset_counter{0};
+	uint8_t _pid_law{0};                         ///< chu ky truoc: 0 PID co san cua PX4, 1 PID 2 tang
+	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
+	uORB::Subscription _vehicle_attitude_setpoint_sub{ORB_ID(vehicle_attitude_setpoint)};
+	uORB::Publication<pid2_att_status_s> _pid_status_pub{ORB_ID(pid2_att_status)};
 
 	uORB::Subscription _battery_status_sub{ORB_ID(battery_status)};
 	uORB::Subscription _control_allocator_status_sub{ORB_ID(control_allocator_status)};
@@ -173,22 +182,23 @@ private:
 
 		(ParamBool<px4::params::MC_BAT_SCALE_EN>) _param_mc_bat_scale_en,
 
-		// PID tu viet (pid_rate_params.c)
-		(ParamFloat<px4::params::PIDR_KP_RP>) _param_pidr_kp_rp,
-		(ParamFloat<px4::params::PIDR_KP_Y>) _param_pidr_kp_y,
-		(ParamFloat<px4::params::PIDR_KI_RP>) _param_pidr_ki_rp,
-		(ParamFloat<px4::params::PIDR_KI_Y>) _param_pidr_ki_y,
-		(ParamFloat<px4::params::PIDR_KD_RP>) _param_pidr_kd_rp,
-		(ParamFloat<px4::params::PIDR_KD_Y>) _param_pidr_kd_y,
-		(ParamFloat<px4::params::PIDR_IMAX_RP>) _param_pidr_imax_rp,
-		(ParamFloat<px4::params::PIDR_IMAX_Y>) _param_pidr_imax_y,
-		(ParamFloat<px4::params::PIDR_TMAX_RP>) _param_pidr_tmax_rp,
-		(ParamFloat<px4::params::PIDR_TMAX_Y>) _param_pidr_tmax_y,
-		(ParamFloat<px4::params::PIDR_JXX>) _param_pidr_jxx,
-		(ParamFloat<px4::params::PIDR_JYY>) _param_pidr_jyy,
-		(ParamFloat<px4::params::PIDR_JZZ>) _param_pidr_jzz,
-		(ParamFloat<px4::params::PIDR_S_RP>) _param_pidr_s_rp,
-		(ParamFloat<px4::params::PIDR_S_Y>) _param_pidr_s_y,
-		(ParamFloat<px4::params::PIDR_WSPD_CUT>) _param_pidr_wspd_cut
+		(ParamFloat<px4::params::MC_YAW_WEIGHT>) _param_mc_yaw_weight,
+
+		// PID 2 tang tu viet (pid2_att_params.c)
+		(ParamFloat<px4::params::PID2_KP_RP>) _param_pid2_kp_rp,
+		(ParamFloat<px4::params::PID2_KP_Y>) _param_pid2_kp_y,
+		(ParamFloat<px4::params::PID2_KI_RP>) _param_pid2_ki_rp,
+		(ParamFloat<px4::params::PID2_KI_Y>) _param_pid2_ki_y,
+		(ParamFloat<px4::params::PID2_KD_RP>) _param_pid2_kd_rp,
+		(ParamFloat<px4::params::PID2_KD_Y>) _param_pid2_kd_y,
+		(ParamFloat<px4::params::PID2_IMAX_RP>) _param_pid2_imax_rp,
+		(ParamFloat<px4::params::PID2_IMAX_Y>) _param_pid2_imax_y,
+		(ParamFloat<px4::params::PID2_TMAX_RP>) _param_pid2_tmax_rp,
+		(ParamFloat<px4::params::PID2_TMAX_Y>) _param_pid2_tmax_y,
+		(ParamFloat<px4::params::PID2_JXX>) _param_pid2_jxx,
+		(ParamFloat<px4::params::PID2_JYY>) _param_pid2_jyy,
+		(ParamFloat<px4::params::PID2_JZZ>) _param_pid2_jzz,
+		(ParamFloat<px4::params::PID2_S_RP>) _param_pid2_s_rp,
+		(ParamFloat<px4::params::PID2_S_Y>) _param_pid2_s_y
 	)
 };

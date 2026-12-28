@@ -105,17 +105,45 @@ MulticopterRateControl::parameters_updated()
 void
 MulticopterRateControl::updatePidParams()
 {
-	PidRate::Params p;
-	p.kp      = Vector3f(_param_pidr_kp_rp.get(), _param_pidr_kp_rp.get(), _param_pidr_kp_y.get());
-	p.ki      = Vector3f(_param_pidr_ki_rp.get(), _param_pidr_ki_rp.get(), _param_pidr_ki_y.get());
-	p.kd      = Vector3f(_param_pidr_kd_rp.get(), _param_pidr_kd_rp.get(), _param_pidr_kd_y.get());
-	p.i_max   = Vector3f(_param_pidr_imax_rp.get(), _param_pidr_imax_rp.get(), _param_pidr_imax_y.get());
-	p.tau_max = Vector3f(_param_pidr_tmax_rp.get(), _param_pidr_tmax_rp.get(), _param_pidr_tmax_y.get());
-	p.J       = Vector3f(_param_pidr_jxx.get(), _param_pidr_jyy.get(), _param_pidr_jzz.get());
-	p.S       = Vector3f(_param_pidr_s_rp.get(), _param_pidr_s_rp.get(), _param_pidr_s_y.get());
-	p.rate_sp_dot_cutoff = _param_pidr_wspd_cut.get();
+	Pid2Att::Params p;
+	p.kp      = Vector3f(_param_pid2_kp_rp.get(), _param_pid2_kp_rp.get(), _param_pid2_kp_y.get());
+	p.ki      = Vector3f(_param_pid2_ki_rp.get(), _param_pid2_ki_rp.get(), _param_pid2_ki_y.get());
+	p.kd      = Vector3f(_param_pid2_kd_rp.get(), _param_pid2_kd_rp.get(), _param_pid2_kd_y.get());
+	p.i_max   = Vector3f(_param_pid2_imax_rp.get(), _param_pid2_imax_rp.get(), _param_pid2_imax_y.get());
+	p.tau_max = Vector3f(_param_pid2_tmax_rp.get(), _param_pid2_tmax_rp.get(), _param_pid2_tmax_y.get());
+	p.J       = Vector3f(_param_pid2_jxx.get(), _param_pid2_jyy.get(), _param_pid2_jzz.get());
+	p.S       = Vector3f(_param_pid2_s_rp.get(), _param_pid2_s_rp.get(), _param_pid2_s_y.get());
+	p.yaw_weight = _param_mc_yaw_weight.get();
 
 	_pid.setParams(p);
+}
+
+void
+MulticopterRateControl::updateAttitude()
+{
+	// Cung thu tu voi mc_att_control: tu the dat moi truoc, roi moi xu ly reset goc cua EKF
+	vehicle_attitude_setpoint_s att_sp;
+
+	if (_vehicle_attitude_setpoint_sub.update(&att_sp) && (att_sp.timestamp > _last_attitude_setpoint)) {
+		_pid.setAttitudeSetpoint(Quatf(att_sp.q_d), att_sp.yaw_sp_move_rate);
+		_last_attitude_setpoint = att_sp.timestamp;
+	}
+
+	vehicle_attitude_s att;
+
+	if (_vehicle_attitude_sub.update(&att)) {
+		_q = Quatf(att.q);
+		_last_attitude = att.timestamp;
+
+		if (_quat_reset_counter != att.quat_reset_counter) {
+			if (att.timestamp > _last_attitude_setpoint) {
+				// tu the dat sinh ra truoc lan reset: xoay theo cung luong
+				_pid.adaptAttitudeSetpoint(Quatf(att.delta_q_reset));
+			}
+
+			_quat_reset_counter = att.quat_reset_counter;
+		}
+	}
 }
 
 void
@@ -242,35 +270,40 @@ MulticopterRateControl::Run()
 			// apply low-pass filtering on yaw axis to reduce high frequency torque caused by rotor acceleration
 			torque_setpoint(2) = _output_lpf_yaw.update(torque_setpoint(2), dt);
 
-			// ================= PID tu viet (do an F450, nhanh pid) =================
-			// PidRate dieu khien tu khi arm den khi disarm, thay hoan toan PID co san cua PX4 (_rate_control chi con
-			// chay truoc khi arm). Mat RC do failsafe PX4 xu ly.
-			const uint8_t law = _vehicle_control_mode.flag_armed ? 1 : 0;   // 0 chua arm, 1 PID tu viet
+			// ================= PID 2 tang tu viet (do an F450, nhanh pid2) =================
+			// Pid2Att tinh thang mo-men tu goc dat, goc do va con quay, tu khi arm den khi disarm. w_sp cua
+			// mc_att_control khong duoc dung. Rieng che do chi dieu khien toc do goc (Acro) khong co goc dat nen
+			// van la PID co san cua PX4. Mat RC do failsafe PX4 xu ly.
+			updateAttitude();
+
+			const bool att_ready = (_last_attitude > 0) && (_last_attitude_setpoint > 0);
+			const uint8_t law = (_vehicle_control_mode.flag_armed && _vehicle_control_mode.flag_control_attitude_enabled
+					     && att_ready) ? 1 : 0;
 
 			if (law != _pid_law) {
-				_pid.reset();                          // arm / disarm: xoa tich phan va bo loc w_sp_dot
+				_pid.reset();                          // arm / disarm / doi che do: xoa tich phan
 				_pid_law = law;
 			}
 
-			const Vector3f tau_pid = _pid.update(rates, _rates_setpoint, angular_accel, dt, _maybe_landed || _landed);
+			// Chua lai (law 0) thi khong tich luy tich phan
+			const Vector3f tau_pid = _pid.update(_q, rates, dt, _maybe_landed || _landed || law == 0);
 
 			if (law == 1) {
 				torque_setpoint = tau_pid;
 			}
 
-			// ---- Ghi log pid_rate_status ----
+			// ---- Ghi log pid2_att_status ----
 			{
-				pid_rate_status_s st{};
+				pid2_att_status_s st{};
 				st.timestamp_sample = angular_velocity.timestamp_sample;
 				st.law = law;
 				st.saturated = _pid.saturated();
 
 				for (int i = 0; i < 3; i++) { st.sat_dir[i] = _pid.satDir()[i]; }
 
-				_rates_setpoint.copyTo(st.rate_sp);
+				_pid.attitudeError().copyTo(st.e_q);
+				_pid.rateFeedForward().copyTo(st.rate_ff);
 				rates.copyTo(st.rate);
-				angular_accel.copyTo(st.rate_dot);
-				_pid.error().copyTo(st.e);
 				_pid.torqueP().copyTo(st.tau_p);
 				_pid.torqueI().copyTo(st.tau_i);
 				_pid.torqueD().copyTo(st.tau_d);

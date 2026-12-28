@@ -103,19 +103,6 @@ MulticopterAttitudeControl::parameters_updated()
 	}
 
 	_man_tilt_max = math::radians(_param_mpc_man_tilt_max.get());
-
-	updatePidAttParams();
-}
-
-void
-MulticopterAttitudeControl::updatePidAttParams()
-{
-	PidAtt::Params p{};
-	p.kp     = Vector3f(_param_pida_kp_rp.get(), _param_pida_kp_rp.get(), _param_pida_kp_y.get());
-	p.w_max  = Vector3f(math::radians(_param_mc_rollrate_max.get()), math::radians(_param_mc_pitchrate_max.get()),
-			    math::radians(_param_mc_yawrate_max.get()));
-	p.yaw_weight = _param_mc_yaw_weight.get();
-	_pid_att.setParams(p);
 }
 
 float
@@ -327,7 +314,6 @@ MulticopterAttitudeControl::Run()
 				    && (vehicle_attitude_setpoint.timestamp > _last_attitude_setpoint)) {
 
 					_attitude_control.setAttitudeSetpoint(Quatf(vehicle_attitude_setpoint.q_d), vehicle_attitude_setpoint.yaw_sp_move_rate);
-					_pid_att.setAttitudeSetpoint(Quatf(vehicle_attitude_setpoint.q_d), vehicle_attitude_setpoint.yaw_sp_move_rate);
 					_thrust_setpoint_body = Vector3f(vehicle_attitude_setpoint.thrust_body);
 					_last_attitude_setpoint = vehicle_attitude_setpoint.timestamp;
 				}
@@ -348,33 +334,12 @@ MulticopterAttitudeControl::Run()
 				if (v_att.timestamp > _last_attitude_setpoint) {
 					// adapt existing attitude setpoint unless it was generated after the current attitude estimate
 					_attitude_control.adaptAttitudeSetpoint(delta_q_reset);
-					_pid_att.adaptAttitudeSetpoint(delta_q_reset);
 				}
 
 				_quat_reset_counter = v_att.quat_reset_counter;
 			}
 
 			Vector3f rates_sp = _attitude_control.update(q);
-
-			// ================= PID tu viet, tang tu the (do an F450, nhanh pid) =================
-			// PidAtt thay luat P-quaternion cua PX4 khi da arm (cung dieu kien voi SmcAtt o nhanh smc).
-			{
-				const uint8_t law = (_vehicle_control_mode.flag_armed && is_hovering) ? 1 : 0;
-				const Vector3f rates_pid = _pid_att.update(q);
-
-				if (law == 1) {
-					rates_sp = rates_pid;
-				}
-
-				pid_att_status_s st{};
-				st.timestamp_sample = v_att.timestamp_sample;
-				st.law = law;
-				_pid_att.attitudeError().copyTo(st.e_q);
-				rates_sp.copyTo(st.rate_sp);
-				st.dt = dt;
-				st.timestamp = hrt_absolute_time();
-				_pid_att_status_pub.publish(st);
-			}
 
 			const hrt_abstime now = hrt_absolute_time();
 			autotune_attitude_control_status_s pid_autotune;

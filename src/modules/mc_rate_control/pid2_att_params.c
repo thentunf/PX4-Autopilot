@@ -1,12 +1,64 @@
 /**
- * @file pid_rate_params.c
- * Tham so PID tu viet, vong toc do goc (PidRate.hpp) - F450, nhanh pid. Kp tuong duong K + k/Phi cua SMC.
+ * @file pid2_att_params.c
+ * Tham so PID 2 tang tu viet, vong trong tu the -> mo-men (Pid2Att.hpp) - F450, nhanh pid2.
  */
 
 /**
- * Rate PID proportional gain, roll and pitch
+ * Attitude PID proportional gain, roll and pitch
  *
- * Bang do loi tuong duong cua SMC trong lop bien: 12 + 12/2.
+ * Quy doi tu PID 3 tang: 18 x 5 + 18.
+ * Don vi: 1/s^2.
+ *
+ * @min 0
+ * @max 300
+ * @decimal 1
+ * @group Multicopter Custom PID
+ */
+PARAM_DEFINE_FLOAT(PID2_KP_RP, 108.0f);
+
+/**
+ * Attitude PID proportional gain, yaw
+ *
+ * Quy doi tu PID 3 tang: 9 x 2.75 + 9.
+ * Don vi: 1/s^2.
+ *
+ * @min 0
+ * @max 150
+ * @decimal 2
+ * @group Multicopter Custom PID
+ */
+PARAM_DEFINE_FLOAT(PID2_KP_Y, 33.75f);
+
+/**
+ * Attitude PID integral gain, roll and pitch
+ *
+ * Quy doi tu PID 3 tang: 18 x 5. 0 = tat tich phan (thanh PD).
+ * Don vi: 1/s^3.
+ *
+ * @min 0
+ * @max 500
+ * @decimal 1
+ * @group Multicopter Custom PID
+ */
+PARAM_DEFINE_FLOAT(PID2_KI_RP, 90.0f);
+
+/**
+ * Attitude PID integral gain, yaw
+ *
+ * Quy doi tu PID 3 tang: 9 x 2.75. 0 = tat tich phan (thanh PD).
+ * Don vi: 1/s^3.
+ *
+ * @min 0
+ * @max 200
+ * @decimal 2
+ * @group Multicopter Custom PID
+ */
+PARAM_DEFINE_FLOAT(PID2_KI_Y, 24.75f);
+
+/**
+ * Attitude PID derivative gain, roll and pitch
+ *
+ * Nhan voi toc do goc do duoc. Quy doi tu PID 3 tang: 18 + 5.
  *
  * @unit 1/s
  * @min 0
@@ -14,71 +66,21 @@
  * @decimal 1
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_KP_RP, 18.0f);
+PARAM_DEFINE_FLOAT(PID2_KD_RP, 23.0f);
 
 /**
- * Rate PID proportional gain, yaw
+ * Attitude PID derivative gain, yaw
  *
- * Bang do loi tuong duong cua SMC trong lop bien: 3 + 12/2.
+ * Nhan voi toc do goc do duoc. Quy doi tu PID 3 tang: 9 + 2.75.
  * Bay that 09/12/2026: do loi yaw khoang 25-30 1/s gay dao dong 20 Hz. Khong tang theo SITL.
  *
  * @unit 1/s
  * @min 0
  * @max 25
- * @decimal 1
+ * @decimal 2
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_KP_Y, 9.0f);
-
-/**
- * Rate PID integral gain, roll and pitch
- *
- * 0 = tat tich phan (thanh PD).
- * Don vi: 1/s^2.
- *
- * @min 0
- * @max 200
- * @decimal 1
- * @group Multicopter Custom PID
- */
-PARAM_DEFINE_FLOAT(PIDR_KI_RP, 18.0f);
-
-/**
- * Rate PID integral gain, yaw
- *
- * 0 = tat tich phan (thanh PD).
- * Don vi: 1/s^2.
- *
- * @min 0
- * @max 100
- * @decimal 1
- * @group Multicopter Custom PID
- */
-PARAM_DEFINE_FLOAT(PIDR_KI_Y, 9.0f);
-
-/**
- * Rate PID derivative gain, roll and pitch
- *
- * Nhan voi gia toc goc do duoc (da loc IMU_DGYRO_CUTOFF). Mac dinh 0: SMC khong co khau nay o vong toc do goc.
- *
- * @min 0
- * @max 2
- * @decimal 3
- * @group Multicopter Custom PID
- */
-PARAM_DEFINE_FLOAT(PIDR_KD_RP, 0.0f);
-
-/**
- * Rate PID derivative gain, yaw
- *
- * Nhu PIDR_KD_RP.
- *
- * @min 0
- * @max 2
- * @decimal 3
- * @group Multicopter Custom PID
- */
-PARAM_DEFINE_FLOAT(PIDR_KD_Y, 0.0f);
+PARAM_DEFINE_FLOAT(PID2_KD_Y, 11.75f);
 
 /**
  * Integral torque limit, roll and pitch
@@ -91,7 +93,7 @@ PARAM_DEFINE_FLOAT(PIDR_KD_Y, 0.0f);
  * @decimal 3
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_IMAX_RP, 0.3f);
+PARAM_DEFINE_FLOAT(PID2_IMAX_RP, 0.3f);
 
 /**
  * Integral torque limit, yaw
@@ -104,7 +106,7 @@ PARAM_DEFINE_FLOAT(PIDR_IMAX_RP, 0.3f);
  * @decimal 3
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_IMAX_Y, 0.08f);
+PARAM_DEFINE_FLOAT(PID2_IMAX_Y, 0.08f);
 
 /**
  * Torque limit, roll and pitch
@@ -117,7 +119,7 @@ PARAM_DEFINE_FLOAT(PIDR_IMAX_Y, 0.08f);
  * @decimal 3
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_TMAX_RP, 1.5f);
+PARAM_DEFINE_FLOAT(PID2_TMAX_RP, 1.5f);
 
 /**
  * Torque limit, yaw
@@ -130,7 +132,7 @@ PARAM_DEFINE_FLOAT(PIDR_TMAX_RP, 1.5f);
  * @decimal 3
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_TMAX_Y, 0.15f);
+PARAM_DEFINE_FLOAT(PID2_TMAX_Y, 0.15f);
 
 /**
  * Nominal inertia Jxx
@@ -143,7 +145,7 @@ PARAM_DEFINE_FLOAT(PIDR_TMAX_Y, 0.15f);
  * @decimal 5
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_JXX, 0.01484f);
+PARAM_DEFINE_FLOAT(PID2_JXX, 0.01484f);
 
 /**
  * Nominal inertia Jyy
@@ -156,7 +158,7 @@ PARAM_DEFINE_FLOAT(PIDR_JXX, 0.01484f);
  * @decimal 5
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_JYY, 0.01547f);
+PARAM_DEFINE_FLOAT(PID2_JYY, 0.01547f);
 
 /**
  * Nominal inertia Jzz
@@ -169,7 +171,7 @@ PARAM_DEFINE_FLOAT(PIDR_JYY, 0.01547f);
  * @decimal 5
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_JZZ, 0.02492f);
+PARAM_DEFINE_FLOAT(PID2_JZZ, 0.02492f);
 
 /**
  * Torque per unit normalized roll/pitch torque
@@ -182,7 +184,7 @@ PARAM_DEFINE_FLOAT(PIDR_JZZ, 0.02492f);
  * @decimal 3
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_S_RP, 4.517f);
+PARAM_DEFINE_FLOAT(PID2_S_RP, 4.517f);
 
 /**
  * Torque per unit normalized yaw torque
@@ -195,17 +197,4 @@ PARAM_DEFINE_FLOAT(PIDR_S_RP, 4.517f);
  * @decimal 3
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDR_S_Y, 0.64f);
-
-/**
- * Cutoff frequency of rate setpoint derivative
- *
- * Giong SMCR_WSPD_CUT.
- *
- * @unit Hz
- * @min 1
- * @max 100
- * @decimal 1
- * @group Multicopter Custom PID
- */
-PARAM_DEFINE_FLOAT(PIDR_WSPD_CUT, 20.0f);
+PARAM_DEFINE_FLOAT(PID2_S_Y, 0.64f);
