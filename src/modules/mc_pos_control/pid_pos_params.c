@@ -1,6 +1,7 @@
 /**
  * @file pid_pos_params.c
- * Tham so PID tu viet, vong ngoai (PidPos.hpp) - F450, nhanh pid.
+ * Tham so PD/PID tu viet, vong ngoai (PidPos.hpp) - F450, nhanh pid2.
+ * Mac dinh: PD o truc xy, con tich phan o truc z (de ha canh tu disarm). Bo PID truoc 30/12/2026: PIDP_KI_XY 1.
  * Tuong duong SMC trong lop bien: Kd = Lambda + Gamma + k/Phi,  Kp = Lambda (Gamma + k/Phi).
  */
 
@@ -33,7 +34,7 @@ PARAM_DEFINE_FLOAT(PIDP_KP_Z, 8.25f);
 /**
  * Position PID integral gain, x and y
  *
- * 0 = tat tich phan (thanh PD).
+ * 0 = tat tich phan (PD, mac dinh). Bo PID: 1.0.
  * Don vi: 1/s^3.
  *
  * @min 0
@@ -41,7 +42,7 @@ PARAM_DEFINE_FLOAT(PIDP_KP_Z, 8.25f);
  * @decimal 2
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PIDP_KI_XY, 1.0f);
+PARAM_DEFINE_FLOAT(PIDP_KI_XY, 0.0f);
 
 /**
  * Position PID integral gain, z

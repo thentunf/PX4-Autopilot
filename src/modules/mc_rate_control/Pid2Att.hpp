@@ -1,5 +1,6 @@
 /**
- * Pid2Att.hpp - Vong trong cua bo PID 2 TANG tu viet (F450, nhanh pid2): tu the -> mo-men.
+ * Pid2Att.hpp - Vong trong cua bo PD 2 TANG tu viet (F450, nhanh pid2): tu the -> mo-men.
+ * Mac dinh Ki = 0 nen I = 0 (PD). Khau I van con trong code: dat PID2_KI_* > 0 thi thanh PID.
  *
  * Hai tang: PidPos (mc_pos_control, vi tri -> gia toc) va Pid2Att (tu the -> mo-men). Khong co toc do goc dat:
  * mc_att_control cua PX4 chi con chuyen luc day, w_sp cua no khong duoc dung.
@@ -13,9 +14,12 @@
  *
  * Khau D lay tren toc do goc do duoc (con quay), khong lay dao ham cua sai so goc.
  *
- * Do loi mac dinh quy doi tu bo 3 tang (nhanh pid): Ka = 5 / 2.75 (PidAtt), Kw = Kiw = 18 / 9 (PidRate, co w_sp_dot):
+ * Do loi mac dinh = do loi tuong duong cua SMC 2 tang (nhanh smc2) trong lop bien, K_eq = K + k/Phi = 18 / 9:
+ *   Kp = K_eq lambda = 90 / 24.75 ,  Ki = 0 ,  Kd = K_eq + lambda = 23 / 11.75
+ * Duoi nhieu khong doi con lech goc xac lap |e| = |H| / Kp, giong SMC 2 tang trong lop bien.
+ * Bo PID (mac dinh truoc 30/12/2026) quy doi tu bo 3 tang (nhanh pid), Ka = 5 / 2.75, Kw = Kiw = 18 / 9:
  *   Kp = Kw Ka + Kiw = 108 / 33.75 ,  Ki = Kiw Ka = 90 / 24.75 ,  Kd = Kw + Ka = 23 / 11.75
- * Tuong duong khi goc lech nho, chua bao hoa va goc dat doi cham. Khac bo 3 tang: khong co gioi han toc do goc dat
+ * Tuong duong bo 3 tang khi goc lech nho, chua bao hoa va goc dat doi cham. Khac bo 3 tang: khong co gioi han toc do goc dat
  * (MC_*RATE_MAX) va khong co dao ham cua goc dat.
  *
  * Cach rut gon tu the dat (uu tien roll/pitch, yaw nhan MC_YAW_WEIGHT), J, S, tau_max giong SMC va PID 3 tang.
@@ -30,8 +34,8 @@ class Pid2Att
 {
 public:
 	struct Params {
-		matrix::Vector3f kp{108.f, 108.f, 33.75f};         // 1/s^2
-		matrix::Vector3f ki{90.f, 90.f, 24.75f};           // 1/s^3
+		matrix::Vector3f kp{90.f, 90.f, 24.75f};           // 1/s^2
+		matrix::Vector3f ki{0.f, 0.f, 0.f};                 // 1/s^3   0 = PD
 		matrix::Vector3f kd{23.f, 23.f, 11.75f};           // 1/s
 		matrix::Vector3f i_max{0.3f, 0.3f, 0.08f};         // N.m     gioi han phan mo-men cua tich phan
 		matrix::Vector3f tau_max{1.5f, 1.5f, 0.15f};       // N.m     gioi han mo-men

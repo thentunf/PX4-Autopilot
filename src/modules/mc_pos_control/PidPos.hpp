@@ -9,7 +9,8 @@
  * Kp, Kd mac dinh = do loi tuong duong cua SMC trong lop bien (khai trien luat (2.19) voi sat(s/Phi) = s/Phi):
  *   Kd = Lambda + Gamma + k/Phi      : 1.2 + 1.0 + 2/1.0 = 4.2 (xy),   1.5 + 1.5 + 2/0.5 = 7.0 (z)
  *   Kp = Lambda (Gamma + k/Phi)      : 1.2 * 3.0 = 3.6 (xy),           1.5 * 5.5 = 8.25 (z)
- * Khac biet voi SMC chi la tich phan (PID co) va khau bao hoa sat(s/Phi) (SMC co).
+ * Nhanh pid2: mac dinh Ki_xy = 0 (PD), Ki_z = 2.5 giu lai de ha canh tu disarm (SMC dung a_L cho viec nay).
+ * Khac biet voi SMC: khau bao hoa sat(s/Phi) (SMC co) va tich phan truc z (SMC khong co khi dang bay).
  *
  * Xu ly thuc te trong PX4 (cung cach voi SmcPos):
  *  - NaN = truc khong dieu khien. Chi co a_d -> truyen thang a_v = a_d (vd. "idle" tren mat dat: a_d = +100).
@@ -32,7 +33,7 @@ class PidPos
 public:
 	struct Params {
 		matrix::Vector3f kp{3.6f, 3.6f, 8.25f};      // 1/s^2
-		matrix::Vector3f ki{1.f, 1.f, 2.5f};         // 1/s^3  (theo e_p); 1/s^2 khi chi co v_d
+		matrix::Vector3f ki{0.f, 0.f, 2.5f};         // 1/s^3  (theo e_p); 1/s^2 khi chi co v_d
 		matrix::Vector3f kd{4.2f, 4.2f, 7.f};        // 1/s
 		float i_max{4.f};                            // m/s^2  gioi han phan tich phan moi truc
 		float acc_max{5.f};                          // m/s^2  gioi han |a_v| moi truc

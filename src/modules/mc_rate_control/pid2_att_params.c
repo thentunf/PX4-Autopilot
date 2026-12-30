@@ -1,12 +1,14 @@
 /**
  * @file pid2_att_params.c
- * Tham so PID 2 tang tu viet, vong trong tu the -> mo-men (Pid2Att.hpp) - F450, nhanh pid2.
+ * Tham so bo PD 2 tang tu viet, vong trong tu the -> mo-men (Pid2Att.hpp) - F450, nhanh pid2.
+ * Mac dinh Ki = 0 (PD), tu 30/12/2026. Bo PID truoc do (commit 598ef8c979): KP 108 / 33.75, KI 90 / 24.75, PIDP_KI_XY 1.
  */
 
 /**
  * Attitude PID proportional gain, roll and pitch
  *
- * Quy doi tu PID 3 tang: 18 x 5 + 18.
+ * Do loi tuong duong cua SMC 2 tang trong lop bien: (K + k/Phi) lambda = 18 x 5.
+ * Khi bat tich phan (KI 90) thi dung 108.
  * Don vi: 1/s^2.
  *
  * @min 0
@@ -14,12 +16,13 @@
  * @decimal 1
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PID2_KP_RP, 108.0f);
+PARAM_DEFINE_FLOAT(PID2_KP_RP, 90.0f);
 
 /**
  * Attitude PID proportional gain, yaw
  *
- * Quy doi tu PID 3 tang: 9 x 2.75 + 9.
+ * Do loi tuong duong cua SMC 2 tang trong lop bien: (K + k/Phi) lambda = 9 x 2.75.
+ * Khi bat tich phan (KI 24.75) thi dung 33.75.
  * Don vi: 1/s^2.
  *
  * @min 0
@@ -27,12 +30,12 @@ PARAM_DEFINE_FLOAT(PID2_KP_RP, 108.0f);
  * @decimal 2
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PID2_KP_Y, 33.75f);
+PARAM_DEFINE_FLOAT(PID2_KP_Y, 24.75f);
 
 /**
  * Attitude PID integral gain, roll and pitch
  *
- * Quy doi tu PID 3 tang: 18 x 5. 0 = tat tich phan (thanh PD).
+ * 0 = tat tich phan (PD, mac dinh). Bo PID: 90, kem KP 108.
  * Don vi: 1/s^3.
  *
  * @min 0
@@ -40,12 +43,12 @@ PARAM_DEFINE_FLOAT(PID2_KP_Y, 33.75f);
  * @decimal 1
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PID2_KI_RP, 90.0f);
+PARAM_DEFINE_FLOAT(PID2_KI_RP, 0.0f);
 
 /**
  * Attitude PID integral gain, yaw
  *
- * Quy doi tu PID 3 tang: 9 x 2.75. 0 = tat tich phan (thanh PD).
+ * 0 = tat tich phan (PD, mac dinh). Bo PID: 24.75, kem KP 33.75.
  * Don vi: 1/s^3.
  *
  * @min 0
@@ -53,12 +56,12 @@ PARAM_DEFINE_FLOAT(PID2_KI_RP, 90.0f);
  * @decimal 2
  * @group Multicopter Custom PID
  */
-PARAM_DEFINE_FLOAT(PID2_KI_Y, 24.75f);
+PARAM_DEFINE_FLOAT(PID2_KI_Y, 0.0f);
 
 /**
  * Attitude PID derivative gain, roll and pitch
  *
- * Nhan voi toc do goc do duoc. Quy doi tu PID 3 tang: 18 + 5.
+ * Nhan voi toc do goc do duoc. Bang Kd tuong duong cua SMC 2 tang: 18 + 5.
  *
  * @unit 1/s
  * @min 0
@@ -71,7 +74,7 @@ PARAM_DEFINE_FLOAT(PID2_KD_RP, 23.0f);
 /**
  * Attitude PID derivative gain, yaw
  *
- * Nhan voi toc do goc do duoc. Quy doi tu PID 3 tang: 9 + 2.75.
+ * Nhan voi toc do goc do duoc. Bang Kd tuong duong cua SMC 2 tang: 9 + 2.75.
  * Bay that 09/12/2026: do loi yaw khoang 25-30 1/s gay dao dong 20 Hz. Khong tang theo SITL.
  *
  * @unit 1/s
