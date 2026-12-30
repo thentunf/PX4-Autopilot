@@ -81,6 +81,8 @@ void LoggedTopics::add_default_topics()
 	add_optional_topic("heater_status");
 	add_topic("home_position");
 	add_topic("hover_thrust_estimate", 100);
+	add_topic("smc2_att_status"); // SMC: khong ghi so thu 2 = day du tan so
+	add_topic("smc_pos_status");
 	add_topic("input_rc", 500);
 	add_optional_topic("internal_combustion_engine_control", 10);
 	add_optional_topic("internal_combustion_engine_status", 10);

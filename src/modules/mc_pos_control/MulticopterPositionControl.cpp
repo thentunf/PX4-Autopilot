@@ -50,6 +50,7 @@ MulticopterPositionControl::MulticopterPositionControl(bool vtol) :
 	parameters_update(true);
 	_tilt_limit_slew_rate.setSlewRate(.2f);
 	_takeoff_status_pub.advertise();
+	_smc_pos_status_pub.advertise();
 }
 
 MulticopterPositionControl::~MulticopterPositionControl()
@@ -68,6 +69,37 @@ bool MulticopterPositionControl::init()
 	ScheduleNow();
 
 	return true;
+}
+
+void MulticopterPositionControl::updateSmcPosParams()
+{
+	SmcPos::Params p;
+	p.lambda  = Vector3f(_param_smcp_lam_xy.get(), _param_smcp_lam_xy.get(), _param_smcp_lam_z.get());
+	p.gamma   = Vector3f(_param_smcp_gam_xy.get(), _param_smcp_gam_xy.get(), _param_smcp_gam_z.get());
+	p.phi     = Vector3f(_param_smcp_phi_xy.get(), _param_smcp_phi_xy.get(), _param_smcp_phi_z.get());
+	p.acc_max = _param_smcp_amax.get();
+	p.k       = _param_smcp_ks.get();
+	p.k_land  = _param_smcp_ki_lnd.get();
+
+	_smc_pos.setParams(p);
+}
+
+float MulticopterPositionControl::smcTakeoffRampGain()
+{
+	// PX4 bat dau ramp cat canh voi gioi han van toc len v_0 = -g / K (K = MPC_Z_VEL_P_ACC) de PID ra dung
+	// a_z = +g (luc nang 0) roi tang dan. SMC toan trinh chay ca luc ramp nen phai chon v_0 sao cho
+	// SMC cung ra a_z = g khi v = 0:  s = -v_0,  a_z = Gamma_z v_0 + k_p sat(v_0 / Phi_z) = g.
+	const float gam = math::max(_param_smcp_gam_z.get(), 0.01f);
+	const float phi = math::max(_param_smcp_phi_z.get(), 1e-3f);
+	const float k = _param_smcp_ks.get();
+
+	float v0 = (CONSTANTS_ONE_G - k) / gam;          // vung bao hoa |s| >= Phi_z
+
+	if (v0 < phi) {
+		v0 = CONSTANTS_ONE_G / (gam + k / phi);      // vung tuyen tinh |s| < Phi_z
+	}
+
+	return CONSTANTS_ONE_G / math::max(v0, 0.1f);
 }
 
 void MulticopterPositionControl::parameters_update(bool force)
@@ -200,6 +232,7 @@ void MulticopterPositionControl::parameters_update(bool force)
 			Vector3f(_param_mpc_xy_vel_d_acc.get(), _param_mpc_xy_vel_d_acc.get(), _param_mpc_z_vel_d_acc.get()));
 		_control.setHorizontalThrustMargin(_param_mpc_thr_xy_marg.get());
 		_control.decoupleHorizontalAndVecticalAcceleration(_param_mpc_acc_decouple.get());
+		updateSmcPosParams();
 		_goto_control.setParamMpcAccHor(_param_mpc_acc_hor.get());
 		_goto_control.setParamMpcAccDownMax(_param_mpc_acc_down_max.get());
 		_goto_control.setParamMpcAccUpMax(_param_mpc_acc_up_max.get());
@@ -303,7 +336,7 @@ void MulticopterPositionControl::parameters_update(bool force)
 
 		_takeoff.setSpoolupTime(_param_com_spoolup_time.get());
 		_takeoff.setTakeoffRampTime(_param_mpc_tko_ramp_t.get());
-		_takeoff.generateInitialRampValue(_param_mpc_z_vel_p_acc.get());
+		_takeoff.generateInitialRampValue(smcTakeoffRampGain());   // tinh tu luat SMC (PX4 goc: MPC_Z_VEL_P_ACC)
 	}
 }
 
@@ -566,6 +599,89 @@ void MulticopterPositionControl::Run()
 				_control.resetIntegralXY();
 			}
 
+			// ================= SMC vong ngoai (nhanh smc: SMC toan trinh) =================
+			// (1) Phat hien cham dat khi ha canh: co lenh ha manh (v_d,z > 0.6 MPC_LAND_SPEED) nhung UAV gan nhu
+			//     dung yen (|v_z| < 0.15 m/s) va p_d,z da thap hon UAV > 0.3 m (hoac khong co p_d,z), lien tuc 1 s.
+			//     Khi do mat dat chan UAV; SMC khong co tich phan nen khong keo luc nang xuong muc "low throttle"
+			//     ma land_detector can -> bat ho tro ha canh a_L (SmcPos::updateLandAssist); het lenh ha thi bo chot.
+			{
+				const bool descend_cmd = PX4_ISFINITE(_setpoint.velocity[2])
+							 && (_setpoint.velocity[2] > 0.6f * _param_mpc_land_speed.get());
+				const bool not_descending = PX4_ISFINITE(vehicle_local_position.vz)
+							    && (fabsf(vehicle_local_position.vz) < 0.15f);
+				const bool sp_below = !PX4_ISFINITE(_setpoint.position[2])
+						      || (_setpoint.position[2] - vehicle_local_position.z > 0.3f);
+
+				if (flying && descend_cmd && not_descending && sp_below) {
+					if (_smc_stall_start == 0) {
+						_smc_stall_start = vehicle_local_position.timestamp_sample;
+
+					} else if (vehicle_local_position.timestamp_sample - _smc_stall_start > 1_s) {
+						_smc_ground_latched = true;
+					}
+
+				} else {
+					_smc_stall_start = 0;
+				}
+
+				if (!flying) {
+					_smc_ground_latched = false;
+				}
+
+				// SMC toan trinh: phi cong doi y (het lenh ha, vd. keo ga len) -> bo chot, a_L ve 0.
+				// Khi PX4 da cat luc nang (ground_contact) thi giu nguyen, vi luc do dau ra SMC khong duoc dung.
+				if (!descend_cmd && !flying_but_ground_contact) {
+					_smc_ground_latched = false;
+					_smc_stall_start = 0;
+				}
+			}
+
+			// (2) SMC toan trinh (ramp cat canh, bay, ha canh). Luc cho/spoolup va khi PX4 da cat luc nang
+			//     (ground_contact) setpoint chi con a_d = +100 -> SMC truyen thang, giong PX4. Khong tu ve PID.
+			const uint8_t pos_law = 1;
+			const Vector3f acc_meas(vehicle_local_position.ax, vehicle_local_position.ay, vehicle_local_position.az);
+
+			// (3) Noi suy quy dao dat: FlightTask cap nhat p_d, v_d o 50 Hz con vong ngoai chay 125 Hz.
+			//      Giua hai lan cap nhat, p_d dung yen -> e_p rang cua +-v*20 ms (0,05 m o 5 m/s) va SMC khuech dai no.
+			//      Ngoai suy: p_d(t) = p_d + v_d*dtau + a_d*dtau^2/2,  v_d(t) = v_d + a_d*dtau.
+			float pos_sp_e[3];
+			float vel_sp_e[3];
+			{
+				const float dtau = math::constrain((float)((int64_t)vehicle_local_position.timestamp_sample
+								    - (int64_t)_setpoint.timestamp) * 1e-6f, 0.f, 0.05f);
+
+				for (int i = 0; i < 3; i++) {
+					const float a_i = PX4_ISFINITE(_setpoint.acceleration[i]) ? _setpoint.acceleration[i] : 0.f;
+					const float v_i = PX4_ISFINITE(_setpoint.velocity[i]) ? _setpoint.velocity[i] : 0.f;
+					pos_sp_e[i] = _setpoint.position[i] + v_i * dtau + 0.5f * a_i * dtau * dtau;   // NaN giu NaN
+					vel_sp_e[i] = _setpoint.velocity[i] + a_i * dtau;
+				}
+			}
+
+			// (4) Ho tro ha canh roi tinh a_v (2.19)
+			_smc_pos.updateLandAssist(flying && _smc_ground_latched, dt);
+
+			const Vector3f acc_smc = _smc_pos.update(states.position, states.velocity,
+						 pos_sp_e, vel_sp_e, _setpoint.acceleration,
+						 max_speed_xy,
+						 math::min(speed_up, _param_mpc_z_vel_max_up.get()),
+						 math::max(speed_down, 0.f));
+
+			// (5) SMC dieu khien: dua cho PositionControl mot setpoint CHI CO GIA TOC (p_d, v_d = NaN, a_d = a_v).
+			//     PID vi tri/van toc cua PX4 tu dung yen (tich phan dong bang), con buoc chuyen a_v -> luc nang + tu the
+			//     (2.21), (2.22) va moi gioi han (tilt, luc nang, uu tien truc z) van do PX4 lam.
+			{
+				trajectory_setpoint_s sp_acc = _setpoint;   // giu yaw, yawspeed
+
+				for (int i = 0; i < 3; i++) {
+					sp_acc.position[i] = NAN;
+					sp_acc.velocity[i] = NAN;
+					sp_acc.acceleration[i] = acc_smc(i);
+				}
+
+				_control.setInputSetpoint(sp_acc);
+			}
+
 			_control.setState(states);
 
 			const hrt_abstime now = hrt_absolute_time();
@@ -602,6 +718,24 @@ void MulticopterPositionControl::Run()
 			// This message is used by other modules (such as Landdetector) to determine vehicle intention.
 			vehicle_local_position_setpoint_s local_pos_sp{};
 			_control.getLocalPositionSetpoint(local_pos_sp);
+
+			// SMC dua cho PositionControl setpoint chi co gia toc nen x/y/z, vx/vy/vz o day la NaN. FlightTask doc lai
+			// vx/vy/vz lam "velocity setpoint feedback" (vd. ManualVelocitySmoothingZ khi day can ga ra khoi deadzone):
+			// NaN se lam quy dao dat NaN mai mai -> mat dieu khien do cao (log HILS 23/11/2026). Ghi lai bang gia tri
+			// tuong duong cua SMC: p_d (ngoai suy) va van toc tham chieu v_r = v_d - Lambda_p e_p (da gioi han),
+			// giong y nghia setpoint van toc noi bo cua PID PX4. Truc khong dieu khien giu NaN nhu PX4.
+			{
+				const Vector3f &v_r = _smc_pos.velRef();
+				float *const lp_pos[3] {&local_pos_sp.x, &local_pos_sp.y, &local_pos_sp.z};
+				float *const lp_vel[3] {&local_pos_sp.vx, &local_pos_sp.vy, &local_pos_sp.vz};
+
+				for (int i = 0; i < 3; i++) {
+					const bool controlled = PX4_ISFINITE(pos_sp_e[i]) || PX4_ISFINITE(vel_sp_e[i]);
+					*lp_pos[i] = pos_sp_e[i];
+					*lp_vel[i] = controlled ? v_r(i) : NAN;
+				}
+			}
+
 			local_pos_sp.timestamp = hrt_absolute_time();
 			_local_pos_sp_pub.publish(local_pos_sp);
 
@@ -610,6 +744,31 @@ void MulticopterPositionControl::Run()
 			_control.getAttitudeSetpoint(attitude_setpoint);
 			attitude_setpoint.timestamp = hrt_absolute_time();
 			_vehicle_attitude_setpoint_pub.publish(attitude_setpoint);
+
+			// ---- Ghi log smc_pos_status ----
+			{
+				smc_pos_status_s sp{};
+				sp.timestamp_sample = vehicle_local_position.timestamp_sample;
+				sp.law = pos_law;
+
+				for (int i = 0; i < 3; i++) {
+					sp.pos_sp[i] = _setpoint.position[i];      // quy dao dat GOC (khong phai sp_acc)
+					sp.vel_sp[i] = _setpoint.velocity[i];
+					sp.acc_ff[i] = _setpoint.acceleration[i];
+					sp.acc_out[i] = local_pos_sp.acceleration[i]; // gia toc PositionControl thuc su dung (sau gioi han)
+				}
+
+				states.position.copyTo(sp.pos);
+				states.velocity.copyTo(sp.vel);
+				acc_meas.copyTo(sp.acc_meas);
+				_smc_pos.errorPos().copyTo(sp.e_p);
+				_smc_pos.errorVel().copyTo(sp.e_v);
+				_smc_pos.slidingSurface().copyTo(sp.s);
+				acc_smc.copyTo(sp.acc_smc);
+				sp.dt = dt;
+				sp.timestamp = hrt_absolute_time();
+				_smc_pos_status_pub.publish(sp);
+			}
 
 		} else {
 			// an update is necessary here because otherwise the takeoff state doesn't get skipped with non-altitude-controlled modes

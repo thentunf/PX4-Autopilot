@@ -67,6 +67,8 @@
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/vehicle_local_position.h>
 #include <uORB/topics/vehicle_local_position_setpoint.h>
+#include <uORB/topics/smc_pos_status.h>
+#include "SmcPos.hpp"
 
 using namespace time_literals;
 
@@ -98,6 +100,12 @@ private:
 	uORB::PublicationData<takeoff_status_s>              _takeoff_status_pub{ORB_ID(takeoff_status)};
 	uORB::Publication<vehicle_attitude_setpoint_s>	     _vehicle_attitude_setpoint_pub{ORB_ID(vehicle_attitude_setpoint)};
 	uORB::Publication<vehicle_local_position_setpoint_s> _local_pos_sp_pub{ORB_ID(vehicle_local_position_setpoint)};	/**< vehicle local position setpoint publication */
+	uORB::Publication<smc_pos_status_s> _smc_pos_status_pub{ORB_ID(smc_pos_status)};   ///< SMC vong ngoai
+	SmcPos _smc_pos;                   ///< luat SMC vong ngoai (2.18), (2.19)
+	void updateSmcPosParams();         ///< doc SMCP_* vao _smc_pos
+	hrt_abstime _smc_stall_start{0};   ///< bat dau "co lenh ha nhung khong ha" (cham dat)
+	bool _smc_ground_latched{false};   ///< da nghi cham dat khi ha canh -> ho tro ha canh a_L
+	float smcTakeoffRampGain();        ///< "do loi P tuong duong" cho ramp cat canh tinh tu luat SMC
 
 	uORB::SubscriptionCallbackWorkItem _local_pos_sub{this, ORB_ID(vehicle_local_position)};	/**< vehicle local position */
 
@@ -132,6 +140,17 @@ private:
 	};
 
 	DEFINE_PARAMETERS(
+		// SMC vong ngoai (smc_pos_params.c)
+		(ParamFloat<px4::params::SMCP_LAM_XY>)   _param_smcp_lam_xy,
+		(ParamFloat<px4::params::SMCP_LAM_Z>)    _param_smcp_lam_z,
+		(ParamFloat<px4::params::SMCP_GAM_XY>)   _param_smcp_gam_xy,
+		(ParamFloat<px4::params::SMCP_GAM_Z>)    _param_smcp_gam_z,
+		(ParamFloat<px4::params::SMCP_PHI_XY>)   _param_smcp_phi_xy,
+		(ParamFloat<px4::params::SMCP_PHI_Z>)    _param_smcp_phi_z,
+		(ParamFloat<px4::params::SMCP_KS>)       _param_smcp_ks,
+		(ParamFloat<px4::params::SMCP_AMAX>)     _param_smcp_amax,
+		(ParamFloat<px4::params::SMCP_KI_LND>)   _param_smcp_ki_lnd,
+
 		// Position Control
 		(ParamFloat<px4::params::MPC_XY_P>)         _param_mpc_xy_p,
 		(ParamFloat<px4::params::MPC_Z_P>)          _param_mpc_z_p,

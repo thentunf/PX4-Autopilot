@@ -53,7 +53,11 @@
 #include <uORB/topics/manual_control_setpoint.h>
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/rate_ctrl_status.h>
+#include <uORB/topics/smc2_att_status.h>
+#include "Smc2Att.hpp"
 #include <uORB/topics/vehicle_angular_velocity.h>
+#include <uORB/topics/vehicle_attitude.h>
+#include <uORB/topics/vehicle_attitude_setpoint.h>
 #include <uORB/topics/vehicle_control_mode.h>
 #include <uORB/topics/vehicle_land_detected.h>
 #include <uORB/topics/vehicle_rates_setpoint.h>
@@ -91,6 +95,18 @@ private:
 	void updateActuatorControlsStatus(const vehicle_torque_setpoint_s &vehicle_torque_setpoint, float dt);
 
 	RateControl _rate_control; ///< class for rate control calculations
+
+	// ---- SMC 2 tang, vong trong tu the -> mo-men (do an F450, nhanh smc2) ----
+	void updateSmcParams();                      ///< doc SMC2_* vao _smc
+	void updateAttitude();                       ///< doc vehicle_attitude, vehicle_attitude_setpoint, xu ly reset EKF
+	Smc2Att _smc;                                ///< luat SMC
+	matrix::Quatf _q{};                          ///< tu the uoc luong moi nhat
+	hrt_abstime _last_attitude{0};               ///< 0: chua co tu the
+	hrt_abstime _last_attitude_setpoint{0};      ///< 0: chua co tu the dat
+	uint8_t _quat_reset_counter{0};
+	uORB::Subscription _vehicle_attitude_sub{ORB_ID(vehicle_attitude)};
+	uORB::Subscription _vehicle_attitude_setpoint_sub{ORB_ID(vehicle_attitude_setpoint)};
+	uORB::Publication<smc2_att_status_s> _smc_status_pub{ORB_ID(smc2_att_status)};
 
 	uORB::Subscription _battery_status_sub{ORB_ID(battery_status)};
 	uORB::Subscription _control_allocator_status_sub{ORB_ID(control_allocator_status)};
@@ -163,6 +179,24 @@ private:
 		(ParamFloat<px4::params::MC_ACRO_SUPEXPO>) _param_mc_acro_supexpo,		/**< superexpo stick curve shape (roll & pitch) */
 		(ParamFloat<px4::params::MC_ACRO_SUPEXPOY>) _param_mc_acro_supexpoy,		/**< superexpo stick curve shape (yaw) */
 
-		(ParamBool<px4::params::MC_BAT_SCALE_EN>) _param_mc_bat_scale_en
+		(ParamBool<px4::params::MC_BAT_SCALE_EN>) _param_mc_bat_scale_en,
+
+		(ParamFloat<px4::params::MC_YAW_WEIGHT>) _param_mc_yaw_weight,
+
+		// SMC 2 tang (smc2_att_params.c)
+		(ParamFloat<px4::params::SMC2_LAM_RP>) _param_smc2_lam_rp,
+		(ParamFloat<px4::params::SMC2_LAM_Y>) _param_smc2_lam_y,
+		(ParamFloat<px4::params::SMC2_K_RP>) _param_smc2_k_rp,
+		(ParamFloat<px4::params::SMC2_K_Y>) _param_smc2_k_y,
+		(ParamFloat<px4::params::SMC2_KS>) _param_smc2_ks,
+		(ParamFloat<px4::params::SMC2_PHI_RP>) _param_smc2_phi_rp,
+		(ParamFloat<px4::params::SMC2_PHI_Y>) _param_smc2_phi_y,
+		(ParamFloat<px4::params::SMC2_TMAX_RP>) _param_smc2_tmax_rp,
+		(ParamFloat<px4::params::SMC2_TMAX_Y>) _param_smc2_tmax_y,
+		(ParamFloat<px4::params::SMC2_JXX>) _param_smc2_jxx,
+		(ParamFloat<px4::params::SMC2_JYY>) _param_smc2_jyy,
+		(ParamFloat<px4::params::SMC2_JZZ>) _param_smc2_jzz,
+		(ParamFloat<px4::params::SMC2_S_RP>) _param_smc2_s_rp,
+		(ParamFloat<px4::params::SMC2_S_Y>) _param_smc2_s_y
 	)
 };

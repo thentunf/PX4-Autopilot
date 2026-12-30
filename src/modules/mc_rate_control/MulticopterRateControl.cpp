@@ -54,6 +54,7 @@ MulticopterRateControl::MulticopterRateControl(bool vtol) :
 
 	parameters_updated();
 	_controller_status_pub.advertise();
+	_smc_status_pub.advertise();
 }
 
 MulticopterRateControl::~MulticopterRateControl()
@@ -97,6 +98,52 @@ MulticopterRateControl::parameters_updated()
 				  radians(_param_mc_acro_y_max.get()));
 
 	_output_lpf_yaw.setCutoffFreq(_param_mc_yaw_tq_cutoff.get());
+
+	updateSmcParams();
+}
+
+void
+MulticopterRateControl::updateSmcParams()
+{
+	Smc2Att::Params p;
+	p.lambda  = Vector3f(_param_smc2_lam_rp.get(), _param_smc2_lam_rp.get(), _param_smc2_lam_y.get());
+	p.K       = Vector3f(_param_smc2_k_rp.get(), _param_smc2_k_rp.get(), _param_smc2_k_y.get());
+	p.k       = _param_smc2_ks.get();
+	p.phi     = Vector3f(_param_smc2_phi_rp.get(), _param_smc2_phi_rp.get(), _param_smc2_phi_y.get());
+	p.tau_max = Vector3f(_param_smc2_tmax_rp.get(), _param_smc2_tmax_rp.get(), _param_smc2_tmax_y.get());
+	p.J       = Vector3f(_param_smc2_jxx.get(), _param_smc2_jyy.get(), _param_smc2_jzz.get());
+	p.S       = Vector3f(_param_smc2_s_rp.get(), _param_smc2_s_rp.get(), _param_smc2_s_y.get());
+	p.yaw_weight = _param_mc_yaw_weight.get();
+
+	_smc.setParams(p);
+}
+
+void
+MulticopterRateControl::updateAttitude()
+{
+	// Cung thu tu voi mc_att_control: tu the dat moi truoc, roi moi xu ly reset goc cua EKF
+	vehicle_attitude_setpoint_s att_sp;
+
+	if (_vehicle_attitude_setpoint_sub.update(&att_sp) && (att_sp.timestamp > _last_attitude_setpoint)) {
+		_smc.setAttitudeSetpoint(Quatf(att_sp.q_d), att_sp.yaw_sp_move_rate);
+		_last_attitude_setpoint = att_sp.timestamp;
+	}
+
+	vehicle_attitude_s att;
+
+	if (_vehicle_attitude_sub.update(&att)) {
+		_q = Quatf(att.q);
+		_last_attitude = att.timestamp;
+
+		if (_quat_reset_counter != att.quat_reset_counter) {
+			if (att.timestamp > _last_attitude_setpoint) {
+				// tu the dat sinh ra truoc lan reset: xoay theo cung luong
+				_smc.adaptAttitudeSetpoint(Quatf(att.delta_q_reset));
+			}
+
+			_quat_reset_counter = att.quat_reset_counter;
+		}
+	}
 }
 
 void
@@ -221,6 +268,44 @@ MulticopterRateControl::Run()
 
 			// apply low-pass filtering on yaw axis to reduce high frequency torque caused by rotor acceleration
 			torque_setpoint(2) = _output_lpf_yaw.update(torque_setpoint(2), dt);
+
+			// ================= SMC 2 tang (do an F450, nhanh smc2) =================
+			// Smc2Att tinh thang mo-men tu goc dat, goc do va con quay, tu khi arm den khi disarm. w_sp cua
+			// mc_att_control khong duoc dung. Rieng che do chi dieu khien toc do goc (Acro) khong co goc dat nen
+			// van la PID co san cua PX4. Mat RC do failsafe PX4 xu ly.
+			updateAttitude();
+
+			const bool att_ready = (_last_attitude > 0) && (_last_attitude_setpoint > 0);
+			const uint8_t law = (_vehicle_control_mode.flag_armed && _vehicle_control_mode.flag_control_attitude_enabled
+					     && att_ready) ? 1 : 0;
+
+			const Vector3f tau_smc = _smc.update(_q, rates);   // khong co trang thai nho (khong tich phan, khong bo loc)
+
+			if (law == 1) {
+				torque_setpoint = tau_smc;
+			}
+
+			// ---- Ghi log smc2_att_status ----
+			{
+				smc2_att_status_s st{};
+				st.timestamp_sample = angular_velocity.timestamp_sample;
+				st.law = law;
+				st.saturated = _smc.saturated();
+
+				for (int i = 0; i < 3; i++) { st.sat_dir[i] = _smc.satDir()[i]; }
+
+				_smc.attitudeError().copyTo(st.e_q);
+				_smc.rateFeedForward().copyTo(st.rate_ff);
+				rates.copyTo(st.rate);
+				_smc.slidingSurface().copyTo(st.s);
+				_smc.torqueEq().copyTo(st.tau_eq);
+				_smc.torqueK().copyTo(st.tau_k);
+				_smc.torqueSw().copyTo(st.tau_sw);
+				torque_setpoint.copyTo(st.tau_n);
+				st.dt = dt;
+				st.timestamp = hrt_absolute_time();
+				_smc_status_pub.publish(st);
+			}
 
 			// publish rate controller status
 			rate_ctrl_status_s rate_ctrl_status{};
